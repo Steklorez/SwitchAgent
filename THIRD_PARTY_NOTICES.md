@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-SwitchAgent is distributed under the MIT License (see `LICENSE`). It uses
+SwitchAgent is distributed under the GNU General Public License v3.0 (see `LICENSE`). It uses
 the following third-party packages. This list covers SwitchAgent's direct
 runtime dependencies (`requirements.txt`) and the build tooling used to
 produce the packaged Windows release; each package's own license text

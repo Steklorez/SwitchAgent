@@ -8,7 +8,7 @@ Responder" mode.
 [![Latest release](https://img.shields.io/github/v/release/Steklorez/SwitchAgent?label=latest%20release&color=2ea043)](../../releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Steklorez/SwitchAgent/total?label=downloads&color=2ea043)](../../releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?logo=windows&logoColor=white)](../../releases/latest)
-[![License: MIT](https://img.shields.io/github/license/Steklorez/SwitchAgent?color=blue)](LICENSE)
+[![License: GPL-3.0](https://img.shields.io/github/license/Steklorez/SwitchAgent?color=blue)](LICENSE)
 
 ![SwitchAgent in action](screenshots/SwitchAgent-demo.gif)
 
@@ -251,7 +251,8 @@ Building the packaged EXE/installer yourself is documented in
 
 ## License
 
-[MIT](LICENSE). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
+[GNU GPL v3](LICENSE): you may use, study, change and share SwitchAgent, but any
+distributed version based on it must also be released under GPL-3.0 with its source code. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
 for the licenses of bundled dependencies.
 
 SwitchAgent includes no Nintendo firmware, keys, copyrighted assets, or
