@@ -349,6 +349,8 @@ def create_app(ctx: WebContext) -> FastAPI:
         # persisted table) is still written on every successful read, just
         # no longer what the Library page displays -- see that function's
         # own docstring for the opposite tradeoff it was built for.
+        from .. import config as config_mod
+
         view = services.list_library_view(
             conn, kind=kind, search=search, format_filter=format, sort=sort,
             group_filter=filter, not_installed=not_installed,
@@ -374,6 +376,7 @@ def create_app(ctx: WebContext) -> FastAPI:
             "group_filter": filter, "not_installed": not_installed,
             "active_page": "library",
             "library_onboarding": _library_onboarding_message(conn),
+            "conflict_policy": config_mod.load_conflict_policy(),
         })
 
     @app.get("/queue", response_class=HTMLResponse)
@@ -1024,11 +1027,14 @@ def create_app(ctx: WebContext) -> FastAPI:
         """W3-001. `base_title_id` is the family's 16-hex base TITLE_ID.
         404 for a non-TITLE_ID-shaped segment or a family the library knows
         nothing about -- never a blank page implying the game exists."""
+        from .. import config as config_mod
+
         view = detail_views.build_game_detail_view(conn, ctx, base_title_id)
         if view is None:
             raise HTTPException(status_code=404, detail="no such game family in the library")
         return _TEMPLATES.TemplateResponse(request, "game_detail.html", {
             "view": view, "devices": services.list_devices(conn, ctx), "active_page": "library",
+            "conflict_policy": config_mod.load_conflict_policy(),
         })
 
     @app.get("/devices/{fingerprint}", response_class=HTMLResponse)

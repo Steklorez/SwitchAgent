@@ -319,6 +319,32 @@ def test_w3003_filters_never_rescan_the_library_or_history_per_family(perf_ctx):
     assert calls["family_name_source"] > 0, "find_family_base_name_source instrumentation never fired -- monkeypatch silently disarmed"
 
 
+def test_family_names_classify_each_library_row_once_not_once_per_mod(perf_ctx, monkeypatch):
+    """Counted, not timed, so a busy PC cannot fail it or hide it."""
+    from switchagent import queue_worker
+
+    with db.open_db(perf_ctx.db_path) as conn:
+        _seed_perf_library(conn, base_count=50)
+        rows = db.list_library_items(conn)
+        calls = {"n": 0}
+        real = queue_worker.title_id_mod.classify_title_variant
+
+        def counting(value):
+            calls["n"] += 1
+            return real(value)
+
+        monkeypatch.setattr(queue_worker.title_id_mod, "classify_title_variant", counting)
+        packages = [r for r in rows if r["content_type"] == "GAME_PACKAGE" and r["title_id"]]
+        families = {real(r["title_id"]).base_title_id for r in packages}
+        assert len(families) > 10
+        for family in families:
+            found = queue_worker.find_family_base_name_source(conn, family, library_items=rows)
+            members = [r for r in packages if real(r["title_id"]).base_title_id == family]
+            bases = [r for r in members if real(r["title_id"]).variant == "BASE"]
+            assert found["id"] == (bases or members)[0]["id"]
+        assert calls["n"] == len(packages)
+
+
 # ---------------------------------------------------------------------------
 # PERF-002: queue scale
 # ---------------------------------------------------------------------------

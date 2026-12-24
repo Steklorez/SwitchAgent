@@ -252,7 +252,7 @@ def test_continue_chain_resumes_the_rest_of_the_same_game_after_resolution(tmp_p
         },
     }
     submitted = []
-    queue.submit = lambda item_ids, target: submitted.append((item_ids, target))
+    queue.submit = lambda item_ids, target, **_: submitted.append((item_ids, target))
 
     queue.continue_chain(999)
 
@@ -264,7 +264,7 @@ def test_continue_chain_resumes_the_rest_of_the_same_game_after_resolution(tmp_p
 def test_continue_chain_does_nothing_for_a_job_outside_any_known_chain(tmp_path):
     queue = PreparationQueue(tmp_path / 'test.db')
     submitted = []
-    queue.submit = lambda item_ids, target: submitted.append((item_ids, target))
+    queue.submit = lambda item_ids, target, **_: submitted.append((item_ids, target))
 
     queue.continue_chain(123456)  # not tracked by any preparation state
 
@@ -279,7 +279,7 @@ def test_continue_chain_does_nothing_when_nothing_is_left_after_the_resolved_ite
         'items': {'10': {'name': 'base', 'phase': 'Failed', 'order': 0, 'job_ids': [999]}},
     }
     submitted = []
-    queue.submit = lambda item_ids, target: submitted.append((item_ids, target))
+    queue.submit = lambda item_ids, target, **_: submitted.append((item_ids, target))
 
     queue.continue_chain(999)
 
@@ -397,3 +397,23 @@ def test_an_archive_is_never_extracted_ahead_of_the_previous_one_being_cleaned(t
     assert late == [1], "an archive must not be prepared ahead"
     assert events == [('prepare', 1), ('install', 1), ('cleanup', 1),
                       ('prepare', 2), ('install', 2), ('cleanup', 2)]
+
+
+def test_continue_chain_leaves_out_what_was_removed_from_the_queue(tmp_path):
+    queue = PreparationQueue(tmp_path / 'test.db')
+    queue.states['batch-1'] = {
+        'id': 'batch-1', 'phase': 'Installing', 'started': 0, 'target': 'mock-switch',
+        'chains': {'family-a': [10, 20, 30]}, 'amiibo_selection': {'30': ['Admiral']},
+        'items': {
+            '10': {'name': 'base', 'phase': 'Failed', 'order': 0, 'job_ids': [999]},
+            '20': {'name': 'update', 'phase': 'Waiting', 'order': 1, 'job_ids': []},
+            '30': {'name': 'amiibo', 'phase': 'Waiting', 'order': 2, 'job_ids': []},
+        },
+    }
+    assert queue.remove_items([20]) == [20]
+    submitted = []
+    queue.submit = lambda item_ids, target, **kw: submitted.append((item_ids, target, kw))
+
+    queue.continue_chain(999)
+
+    assert submitted == [([30], 'mock-switch', {'amiibo_selection': {'30': ['Admiral']}})]

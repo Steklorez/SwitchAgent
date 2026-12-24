@@ -160,3 +160,20 @@ def test_the_api_plans_and_deletes_and_wants_a_mode(lib, tmp_path):
     assert client.post("/api/library/delete", json={"library_item_ids": [item_id], "mode": "permanent"}
                        ).json()["deleted"] == [item_id]
     assert not path.exists()
+
+
+def test_a_file_bigger_than_the_recycle_bin_is_skipped_never_deleted_for_good(lib, monkeypatch):
+    """Windows would delete it permanently without saying so."""
+    conn, folder = lib
+    path = _game(folder)
+    ids = _index(conn)
+    monkeypatch.setattr(library_delete, "can_recycle", lambda p: True)
+    monkeypatch.setattr(library_delete, "_bin_capacity", lambda p: 1024)
+
+    def must_not_run(_p):
+        raise AssertionError("handed to Windows")
+    result = library_delete.delete(conn, ids.values(), "recycle", recycler=must_not_run)
+    assert result["deleted"] == [] and "too big for the Recycle Bin" in result["failed"][0]["error"]
+    assert path.exists()
+    [entry] = library_delete.plan(conn, ids.values())
+    assert entry.too_big and not entry.recoverable

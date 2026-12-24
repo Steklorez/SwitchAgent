@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Callable, Optional
@@ -97,6 +98,14 @@ def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
     return h.hexdigest()
 
 
+def _lost_its_twin(conn, row) -> bool:
+    """A duplicate whose other copy has left the library is the only copy
+    now: unchanged on disk, but no longer a duplicate of anything."""
+    return (row["status"] == "SKIP_DUPLICATE"
+            and db.find_other_library_item_with_hash(conn, row["content_hash"], row["absolute_path"]) is None
+            and db.find_inbox_item_with_hash(conn, row["content_hash"]) is None)
+
+
 def is_file_stable(path: Path, wait_seconds: float = config.STABLE_CHECK_INTERVAL_SECONDS) -> bool:
     """True if the file isn't being written right now: same size across a
     short wait, and openable exclusively for read+write (nothing else has it
@@ -117,8 +126,34 @@ def is_file_stable(path: Path, wait_seconds: float = config.STABLE_CHECK_INTERVA
     try:
         with path.open("r+b"):
             pass
+    except PermissionError:
+        # In use, or only not ours to write (a read-only file or share)?
+        return _nobody_is_writing(path)
     except OSError:
         return False
+    return True
+
+
+def _nobody_is_writing(path: Path) -> bool:
+    """The same question without needing write access: Windows refuses to
+    open a file that denies sharing with writers while one has it open."""
+    if sys.platform != "win32":
+        return os.access(path, os.R_OK)
+    import ctypes
+    from ctypes import wintypes
+
+    GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING = 0x80000000, 0x1, 3
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.CreateFileW(str(path), GENERIC_READ, FILE_SHARE_READ, None, OPEN_EXISTING, 0, None)
+    if handle == wintypes.HANDLE(-1).value:
+        return False
+    kernel32.CloseHandle(handle)
     return True
 
 
@@ -1084,7 +1119,8 @@ def scan_library_once(
         # re-indexed rather than recognised as unchanged.
         same_file = (existing is not None and existing["status"] != db.LIBRARY_ITEM_RETIRED
                      and existing["size"] == st.st_size and existing["mtime"] == st.st_mtime)
-        if same_file and classified_revision(existing) >= CLASSIFICATION_REVISION:
+        if (same_file and classified_revision(existing) >= CLASSIFICATION_REVISION
+                and not _lost_its_twin(conn, existing)):
             db.touch_library_item_scanned(conn, existing["id"])
             unchanged_count += 1
             continue

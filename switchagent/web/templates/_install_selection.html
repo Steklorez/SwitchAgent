@@ -126,8 +126,12 @@
       Target: <strong id="confirm-target"></strong>
     </p>
     <p class="confirm-guarantee">
+      {% if conflict_policy == "override" -%}
+      Overwrite: <strong>Yes — a file already on the Switch is replaced</strong> (Settings).
+      {%- else -%}
       Overwrite: <strong>No — existing files on the Switch are never replaced.</strong>
-      Remove anything below you don't want to install.
+      {%- endif %}
+      Remove anything above you don't want to install.
     </p>
     <div class="modal-actions">
       <button class="btn btn-secondary" id="confirm-cancel-btn">Cancel</button>

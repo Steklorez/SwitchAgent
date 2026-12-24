@@ -885,6 +885,38 @@ def set_job_auto_resume(conn: sqlite3.Connection, job_id: int, resume_after: Opt
     conn.commit()
 
 
+def resume_interrupted_jobs_now(conn: sqlite3.Connection, device_id: str) -> None:
+    """This console has just connected: an install its lost connection
+    interrupted need not sit out the rest of its retry delay."""
+    conn.execute(
+        "UPDATE jobs SET resume_after = NULL "
+        "WHERE target_device_id = ? AND status = 'WAITING_FOR_DEVICE' AND auto_resume = 1",
+        (device_id,),
+    )
+    conn.commit()
+
+
+# The statuses a job can be started from.
+WORKER_JOB_STATUSES = ("CONFIRMED", "WAITING_FOR_BASE", "WAITING_FOR_DEVICE")
+
+
+def claim_job_for_run(
+    conn: sqlite3.Connection, job_id: int, *, bytes_done: int, bytes_total: int,
+) -> bool:
+    """Marks a job RUNNING only if it is still waiting to run, in one
+    statement: the HTTP thread may cancel it at any moment until then, and a
+    cancel that was accepted must not be overwritten. False: not ours."""
+    now = now_iso()
+    cursor = conn.execute(
+        "UPDATE jobs SET status = 'RUNNING', started_at = ?, last_progress_at = ?, "
+        "attempt_count = attempt_count + 1, bytes_done = ?, bytes_total = ? "
+        f"WHERE id = ? AND status IN ({','.join('?' * len(WORKER_JOB_STATUSES))})",
+        (now, now, bytes_done, bytes_total, job_id, *WORKER_JOB_STATUSES),
+    )
+    conn.commit()
+    return cursor.rowcount == 1
+
+
 def list_confirmed_jobs(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """Oldest first -- the order queue_worker.run_worker_once() considers
     jobs in, skipping over ones whose target device isn't currently
@@ -908,8 +940,9 @@ def list_confirmed_jobs(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     # _dependency_status), but it is what makes iteration order actually
     # match the deterministic install order the hotfix mandate requires.
     return conn.execute(
-        "SELECT * FROM jobs WHERE status IN ('CONFIRMED', 'WAITING_FOR_BASE', 'WAITING_FOR_DEVICE') "
-        "ORDER BY created_at ASC, id ASC"
+        f"SELECT * FROM jobs WHERE status IN ({','.join('?' * len(WORKER_JOB_STATUSES))}) "
+        "ORDER BY created_at ASC, id ASC",
+        WORKER_JOB_STATUSES,
     ).fetchall()
 
 
@@ -1242,8 +1275,17 @@ def touch_library_item_scanned(conn: sqlite3.Connection, item_id: int) -> None:
     conn.commit()
 
 
-def list_library_items(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    return conn.execute("SELECT * FROM library_items ORDER BY first_seen_at DESC").fetchall()
+class LibraryRows(list):
+    """One read of library_items: a plain list of rows, plus a place for the
+    family-name index queue_worker.find_family_base_name_source() builds over
+    it. The index belongs to this one read and goes away with it, so it can
+    never describe rows other than the ones it sits on."""
+
+    family_name_sources: Optional[dict[str, sqlite3.Row]] = None
+
+
+def list_library_items(conn: sqlite3.Connection) -> LibraryRows:
+    return LibraryRows(conn.execute("SELECT * FROM library_items ORDER BY first_seen_at DESC"))
 
 
 # A library_items row whose file has left the library, kept ONLY as a

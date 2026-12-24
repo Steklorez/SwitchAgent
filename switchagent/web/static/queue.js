@@ -375,13 +375,40 @@
     }
     knownActiveIds = currentIds;
 
+    const refocus = keepFocus();
     const represented = await pollPreparation();
     jobList.innerHTML = "";
     for (const g of groups) {
       const remaining = g.jobs.filter(j => !represented.has(String(j.id)));
       if (remaining.length) jobList.appendChild(renderGroup({...g, jobs: remaining}));
     }
+    refocus();
     emptyState.hidden = groups.length > 0 || document.getElementById('preparation-list').children.length > 0;
+  }
+
+  // Every poll rebuilds the rows, and with them the button the keyboard was
+  // on. Returns what puts the focus back on its replacement.
+  function keepFocus() {
+    const key = (el) => JSON.stringify([el.dataset.jobAction, el.dataset.jobId, el.dataset.removeName]);
+    const buttons = () => [...document.querySelectorAll("#preparation-list button, #job-list button")];
+    let wanted = null;
+    let at = 0;
+    const look = () => {
+      const all = buttons();
+      const index = all.indexOf(document.activeElement);
+      if (index < 0) return;
+      wanted = key(all[index]);
+      at = all.slice(0, index).filter((el) => key(el) === wanted).length;
+    };
+    look();
+    document.addEventListener("focusin", look);   // moved while the request was out
+    return () => {
+      document.removeEventListener("focusin", look);
+      if (wanted === null || (document.activeElement && document.activeElement !== document.body)) return;
+      const same = buttons().filter((el) => key(el) === wanted);
+      const el = same[at] || same[0];
+      if (el) el.focus({ preventScroll: true });
+    };
   }
 
   async function pollPreparation() {
@@ -658,7 +685,14 @@
     const workerBtn = evt.target.closest("[data-worker-action]");
     if (workerBtn) {
       workerBtn.disabled = true;
-      await fetch("/api/worker/" + workerBtn.dataset.workerAction, { method: "POST" });
+      try {
+        const res = await fetch("/api/worker/" + workerBtn.dataset.workerAction, { method: "POST" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+      } catch (e) {
+        alert("Request failed: " + (e.message || e));
+        workerBtn.disabled = false;
+        return;
+      }
       window.location.reload(); // worker state text lives outside job-list -- a full reload here is fine, it's user-triggered, not a live-progress path
     }
   });

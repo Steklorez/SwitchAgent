@@ -13,6 +13,7 @@ invariants.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -2701,7 +2702,8 @@ def test_library_grouped_view_renders_real_variant_data(client, web_ctx):
 
     games_html = client.get("/?kind=games").text
     assert "ZzzQuest" in games_html
-    assert "1 update(s), 1 DLC, 1 mod(s)" in games_html
+    for pill in ("1 updates", "1 DLC", "1 mods"):
+        assert f">{pill}</span>" in games_html
     # A matching mod IS cross-referenced into the game's own nested variant
     # list (so "select the whole game" can select it too) -- it's still
     # never a top-level "games" card by itself, only nested. Its OWN raw
@@ -3060,3 +3062,21 @@ def test_busy_says_which_sidebar_tabs_have_work_behind_them(client):
     # nav_busy.js is on every page and the tabs carry the hook it looks for.
     html = client.get("/queue").text
     assert "nav_busy.js" in html and 'data-busy="library"' in html and 'data-busy="queue"' in html
+
+
+def test_the_install_confirmation_says_what_the_conflict_policy_really_does(client, monkeypatch):
+    from switchagent import config as config_mod
+
+    monkeypatch.setattr(config_mod, "load_conflict_policy", lambda: "skip")
+    assert "existing files on the Switch are never replaced" in client.get("/").text
+    monkeypatch.setattr(config_mod, "load_conflict_policy", lambda: "override")
+    page = client.get("/").text
+    assert "a file already on the Switch is replaced" in page and "never replaced" not in page
+
+
+def test_turning_covers_off_hides_images_not_selection_boxes():
+    """Selection checkboxes carry data-cover-id too; covers.js once hid them all."""
+    from switchagent.web import app as app_mod
+
+    script = (Path(app_mod.__file__).parent / "static" / "covers.js").read_text(encoding="utf-8")
+    assert "querySelectorAll('[data-cover-id]')" not in script

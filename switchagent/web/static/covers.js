@@ -3,7 +3,8 @@
    by activity.js (the Library page's activity panel), from /api/activity --
    this file only tells it when an image failed to display. */
 (async () => {
-  let images = [...document.querySelectorAll('[data-cover-id]')];
+  // img only: the selection checkboxes carry data-cover-id too.
+  let images = [...document.querySelectorAll('img[data-cover-id]')];
   const retry = document.getElementById('cover-retry');
   let timer;
   // Restore known images immediately, independently of metadata/search requests.
@@ -68,7 +69,7 @@
   }
   if (retry) retry.addEventListener('click', () => start(true));
   document.addEventListener('library-updated', () => {
-    images = [...document.querySelectorAll('[data-cover-id]')];
+    images = [...document.querySelectorAll('img[data-cover-id]')];
     for (const image of images) {
       if (!image.dataset.requested && known.has(image.dataset.coverId.toUpperCase())) loadImage(image, true);
     }

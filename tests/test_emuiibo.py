@@ -1300,3 +1300,26 @@ def test_a_switch_never_read_is_offered_emuiibo_without_assuming_it_lacks_it(tmp
 def test_the_confirmation_has_room_for_the_offer(tmp_path, monkeypatch):
     html = _ac_client(tmp_path, monkeypatch).get("/").text
     assert 'id="confirm-emuiibo"' in html and 'id="confirm-emuiibo-check"' in html
+
+
+def test_a_console_lost_while_checking_its_amiibo_waits_and_then_finishes(isolated_db, monkeypatch):
+    from switchagent.mtp.errors import DeviceDisconnectedError
+
+    conn, _ = isolated_db
+    row = _scan_pack(conn)
+    backend, _put = _console()
+    registry = _backend_registry(backend)
+    result = services.create_and_confirm_jobs(conn, [row["id"]], backend.device_id)
+    job_id = result["created"][0]["job_id"]
+
+    def lost(*_args, **_kwargs):
+        raise DeviceDisconnectedError("The Switch stopped responding")
+
+    with monkeypatch.context() as m:
+        m.setattr(queue_worker, "_plan_amiibo", lost)
+        queue_worker.run_worker_once(conn, registry)
+    assert db.get_job(conn, job_id)["status"] == "WAITING_FOR_DEVICE"
+
+    db.set_job_auto_resume(conn, job_id, None)   # what seeing it replugged does
+    _run_worker(conn, registry)
+    assert db.get_job(conn, job_id)["status"] == "DONE"

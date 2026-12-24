@@ -155,7 +155,19 @@
 
   // -- rendering -------------------------------------------------------------
 
+  // render() replaces every row; the keyboard stays on the box it was on.
   function render() {
+    const place = (box) => [box.closest("section")?.id, box.closest(".amiibo-collection")?.dataset.id,
+      box.closest("details")?.dataset.key, box.dataset.path].join("|");
+    const focused = root.contains(document.activeElement) && document.activeElement.type === "checkbox"
+      ? place(document.activeElement) : null;
+    renderAll();
+    if (focused === null) return;
+    const again = [...root.querySelectorAll('input[type="checkbox"]')].find((box) => place(box) === focused);
+    if (again) again.focus({ preventScroll: true });
+  }
+
+  function renderAll() {
     renderDevices();
     const parts = [];
     if (!view.device) {
@@ -290,6 +302,7 @@
   function groupBlock(sectionKey, group, rows, { checkedAll, onToggleAll, countText }) {
     const key = sectionKey + ":" + group.name;
     const details = el("details", { class: "amiibo-group", open: openGroups.has(key) || Boolean(search) });
+    details.dataset.key = key;
     details.addEventListener("toggle", () => {
       if (details.open) openGroups.add(key); else openGroups.delete(key);
     });
@@ -349,6 +362,7 @@
       shown += visible.length;
       const rows = visible.map((a) => {
         const box = el("input", { type: "checkbox", "aria-label": "Select " + a.label });
+        box.dataset.path = a.path;
         box.checked = consoleSelected.has(a.path);
         box.addEventListener("change", () => {
           if (box.checked) consoleSelected.add(a.path); else consoleSelected.delete(a.path);
@@ -400,6 +414,7 @@
     const selected = librarySelected.get(col.id) || new Set();
     librarySelected.set(col.id, selected);
     const card = el("div", { class: "amiibo-collection" });
+    card.dataset.id = col.id;
     const counts = col.counts;
     const facts = [plural(col.count, "amiibo")];
     if (col.folders) facts.push(plural(col.folders, "folder"));
@@ -432,6 +447,7 @@
       if (!visible.length) continue;
       const rows = visible.map((a) => {
         const box = el("input", { type: "checkbox", "aria-label": "Select " + a.label });
+        box.dataset.path = a.dest;
         box.checked = selected.has(a.dest);
         box.addEventListener("change", () => {
           if (box.checked) selected.add(a.dest); else selected.delete(a.dest);
@@ -474,7 +490,10 @@
       if (selection) body.amiibo_selection = selection;
       await post("/api/preparations", body);
       button.textContent = "Added to Queue";
-      for (const id of itemIds) librarySelected.delete(id);
+      // Emptied, not dropped: the boxes on the page hold on to this very set.
+      for (const id of itemIds) (librarySelected.get(id) || new Set()).clear();
+      const card = button.closest(".amiibo-collection");
+      if (card) card.querySelectorAll('input[type="checkbox"]').forEach((box) => { box.checked = false; });
     } catch (e) {
       button.textContent = original;
       button.disabled = false;

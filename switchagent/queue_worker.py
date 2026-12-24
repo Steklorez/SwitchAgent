@@ -269,7 +269,12 @@ def _dependency_status(conn: sqlite3.Connection, manifest, target_device_id: str
     return None
 
 
-_NON_TERMINAL_JOB_STATUSES = ("PENDING_CONFIRM", "CONFIRMED", "DEVICE_UNAVAILABLE", "RUNNING", "VERIFYING")
+# WAITING_FOR_DEVICE included: a base whose console stopped answering is
+# still on its way, and its update must not overtake it meanwhile.
+_NON_TERMINAL_JOB_STATUSES = (
+    "PENDING_CONFIRM", "CONFIRMED", "DEVICE_UNAVAILABLE", "WAITING_FOR_DEVICE", "WAITING_FOR_BASE",
+    "RUNNING", "VERIFYING",
+)
 
 
 def _has_outstanding_base_job(conn: sqlite3.Connection, target_device_id: str, base_title_id: str) -> bool:
@@ -457,6 +462,12 @@ def run_worker_once(
         if _resume_not_due(job):
             continue
 
+        # connect() can take a while, and the list above predates it: a job
+        # cancelled meanwhile is over, and nothing below may write to it.
+        job = db.get_job(conn, job["id"])
+        if job is None or job["status"] not in db.WORKER_JOB_STATUSES:
+            continue
+
         try:
             manifest = manifest_mod.load_manifest(job["id"])
         except (FileNotFoundError, ValueError, KeyError, TypeError) as exc:
@@ -551,21 +562,31 @@ def find_family_base_name_source(
     ~12.2s call for 5,340 rows / 200 mods, ~98% of it inside this function
     alone). Passing nothing preserves the exact old (correct, just
     potentially slower at scale) behavior for any caller that only ever
-    needs a single one-off lookup."""
+    needs a single one-off lookup.
+
+    Passing the list alone still walked all of it once per mod; the walk now
+    happens once per read of the table (db.LibraryRows keeps the result)."""
     if library_items is None:
         library_items = db.list_library_items(conn)
-    candidates = []
+    sources = getattr(library_items, "family_name_sources", None)
+    if sources is None:
+        sources = _index_family_name_sources(library_items)
+        if isinstance(library_items, db.LibraryRows):
+            library_items.family_name_sources = sources
+    return sources.get(family_title_id)
+
+
+def _index_family_name_sources(library_items: list) -> dict[str, sqlite3.Row]:
+    """family TITLE_ID -> the row its name comes from: the first Base Game in
+    list order, or the first Update/DLC of a family with no base."""
+    bases: dict[str, sqlite3.Row] = {}
+    others: dict[str, sqlite3.Row] = {}
     for row in library_items:
         if row["content_type"] != ContentType.GAME_PACKAGE.value or not row["title_id"]:
             continue
         variant, base_id = title_id_mod.classify_title_variant(row["title_id"])
-        if base_id != family_title_id:
-            continue
-        candidates.append((0 if variant == "BASE" else 1, row))
-    if not candidates:
-        return None
-    candidates.sort(key=lambda vc: vc[0])
-    return candidates[0][1]
+        (bases if variant == "BASE" else others).setdefault(base_id, row)
+    return {**others, **bases}
 
 
 def resolve_library_item_display_name(
@@ -994,11 +1015,16 @@ def _run_job_transfer(
     # SD_CARD jobs; the frontend was ready, the backend just never fed it
     # real numbers, so a real, multi-minute, multi-file transfer looked
     # like a bare spinner with nothing else changing on screen.
-    now = db.now_iso()
-    db.update_job_status(
-        conn, job_id, "RUNNING", started_at=now, last_progress_at=now, increment_attempt=True,
-        bytes_done=bytes_done, bytes_total=sum(f.size for f in manifest.files),
-    )
+    if not db.claim_job_for_run(
+        conn, job_id, bytes_done=bytes_done, bytes_total=sum(f.size for f in manifest.files),
+    ):
+        # Cancelled or removed from the queue while its sources were being
+        # checked. That decision already stands; nothing was sent.
+        current = db.get_job(conn, job_id)
+        db.log_job_event(conn, job_id, "no longer in the queue when its turn came -- not sent")
+        return JobRunOutcome(
+            job_id=job_id, status=current["status"], error=current["error"], record_history=False,
+        )
     db.log_job_event(conn, job_id, f"running on device '{job_row['target_device_id']}'")
 
     # Set if ANY file in THIS run completes with TransferStatus.UNVERIFIED
@@ -1037,6 +1063,8 @@ def _run_job_transfer(
                                        replaceable=replaceable, should_abort=should_abort)
             if not amiibo_plan.aborted:
                 _replace_amiibo_folders(backend, storage, amiibo_plan.replace, conn, job_id)
+        except DeviceDisconnectedError as exc:
+            return _wait_for_reconnect(conn, job_id, bytes_done, str(exc))
         except MtpError as exc:
             error = f"could not check what is already on the console: {exc}"
             db.update_job_status(conn, job_id, "FAILED", bytes_done=bytes_done, error=error, finished_at=db.now_iso())

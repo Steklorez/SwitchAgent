@@ -91,7 +91,6 @@ def list_zip_entries(path: Path) -> list[ArchiveEntry]:
 
 def list_7z_entries(path: Path) -> list[ArchiveEntry]:
     import py7zr
-    import py7zr.exceptions
 
     try:
         with py7zr.SevenZipFile(path, mode="r") as z:
@@ -105,8 +104,10 @@ def list_7z_entries(path: Path) -> list[ArchiveEntry]:
                     crc32=info.crc32,
                 ))
             return out
-    except py7zr.exceptions.Bad7zFile as exc:
-        raise CorruptArchiveError(str(exc)) from exc
+    except OSError:
+        raise
+    except Exception as exc:  # a password, a damaged header: py7zr has no common base for them
+        raise CorruptArchiveError(str(exc) or type(exc).__name__) from exc
 
 
 def list_rar_entries(path: Path) -> list[ArchiveEntry]:
@@ -807,9 +808,16 @@ def safe_extract(
             file_count, total_size = _post_check_extracted_dir(dest_root, limits)
         else:
             raise UnsupportedArchiveError(f"unsupported archive extension: {ext}")
-    except Exception:
+    except (ArchiveError, OSError):
         shutil.rmtree(dest_root, ignore_errors=True)
         raise
+    except Exception as exc:
+        # zipfile, py7zr and the decompressors under them raise whatever
+        # they like for a bad checksum, a password or a cut-off file. To a
+        # caller it is all one thing, about this archive only: callers skip
+        # an ArchiveError and go on with the rest of the batch.
+        shutil.rmtree(dest_root, ignore_errors=True)
+        raise CorruptArchiveError(f"could not unpack {archive_path.name}: {exc or type(exc).__name__}") from exc
 
     return ExtractResult(dest_root=dest_root, file_count=file_count, total_size=total_size)
 

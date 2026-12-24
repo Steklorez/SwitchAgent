@@ -750,7 +750,7 @@ class PreparationQueue:
         mutation of the old (already-terminal) one -- see
         _install_sequentially's own docstring for why the original run
         never waits around for this to happen on its own."""
-        remaining, target = None, None
+        remaining, target, selection = None, None, None
         with self.lock:
             for state in self.states.values():
                 chains = state.get('chains')
@@ -765,12 +765,17 @@ class PreparationQueue:
                 for chain_ids in chains.values():
                     if found_item_id in chain_ids:
                         position = chain_ids.index(found_item_id)
-                        remaining = chain_ids[position + 1:]
+                        # Not what the user took out of the queue meanwhile.
+                        remaining = [
+                            item_id for item_id in chain_ids[position + 1:]
+                            if state['items'].get(str(item_id), {}).get('phase') != REMOVED_PHASE
+                        ]
                         target = state.get('target')
+                        selection = state.get('amiibo_selection')
                         break
                 break
         if remaining and target:
-            self.submit(remaining, target)
+            self.submit(remaining, target, amiibo_selection=selection)
 
     def dock_items(self):
         """What the queue dock needs from preparation, and nothing more:

@@ -23,7 +23,7 @@
     <div class="device-info">
       <form class="device-rename-form" data-device-id="{{ d.device_id }}">
         <input type="text" name="friendly_name" value="{{ d.friendly_name or '' }}"
-               placeholder="{{ d.display_name }}">
+               placeholder="{{ d.display_name }}" aria-label="Name of this Switch">
         <button type="submit" class="btn btn-small">Save</button>
       </form>
       <div class="device-meta">
@@ -39,7 +39,7 @@
       {% if storages %}
       <table class="storage-table">
         <thead>
-          <tr><th>Storage <span class="th-ru">(Хранилище)</span></th><th>Mapping <span class="th-ru">(Сопоставление)</span></th><th>Space <span class="th-ru">(Пространство)</span></th><th>Auto Map <span class="th-ru">(Автокарта)</span></th></tr>
+          <tr><th>Storage <span class="th-ru" lang="ru">(Хранилище)</span></th><th>Mapping <span class="th-ru" lang="ru">(Сопоставление)</span></th><th>Space <span class="th-ru" lang="ru">(Пространство)</span></th><th>Auto Map <span class="th-ru" lang="ru">(Автокарта)</span></th></tr>
         </thead>
         <tbody>
           {% for s in storages %}
@@ -58,7 +58,7 @@
               {% else %}—{% endif %}
             </td>
             <td>
-              <select class="storage-mapping-select">
+              <select class="storage-mapping-select" aria-label="Use {{ s.raw_name }} as">
                 <option value="" {{ "selected" if s.mapping_source == "AUTO" }}>AUTO: {{ s.auto_logical_name }}</option>
                 {% for logical in allowed_storage_mappings %}
                 <option value="{{ logical }}" {{ "selected" if s.mapping_source == "MANUAL" and s.effective_logical_name == logical }}>{{ logical }}</option>

@@ -40,7 +40,7 @@
     {% if cover_id or family or e.base_title_id %}<img class="game-cover" data-cover-id="{{ cover_id or family or e.base_title_id }}" alt="" hidden>{% endif %}
   {% if family %}</a>{% else %}</button>{% endif %}
   <label class="card-checkbox">
-    <input type="checkbox" class="select-box" value="{{ e.id }}" data-name="{{ e.name }}"
+    <input type="checkbox" class="select-box" value="{{ e.id }}" data-name="{{ e.name }}" aria-label="Select {{ e.name }}"
            data-size="{{ e.size }}" data-destination="{{ destination_label(e) }}"
            data-cover-id="{{ family or e.base_title_id or '' }}"
            data-existing-copy="{{ '1' if (e.confirmed_on_device or e.status in ('INSTALLED', 'INSTALLED_UNVERIFIED')) else '' }}"
@@ -84,6 +84,7 @@
 {% macro variant_row(e, label, family=None, role=None, family_name=None) %}
 <div class="variant-row {{ 'recent-transfer' if e.recent_transfer_until }}" data-recent-until="{{ e.recent_transfer_until or '' }}">
   <input type="checkbox" class="select-box" value="{{ e.id }}" data-name="{{ e.sd_label if role == 'sd' else e.name }}"
+         aria-label="Select {{ label }} — {{ e.sd_label if role == 'sd' else e.name }}"
          data-size="{{ e.size }}" data-destination="{{ destination_label(e) }}"
          data-cover-id="{{ family or '' }}"
          data-existing-copy="{{ '1' if (e.confirmed_on_device or e.status in ('INSTALLED', 'INSTALLED_UNVERIFIED')) else '' }}"
@@ -133,14 +134,14 @@
 {% endif %}
 <div class="library-toolbar">
   <form method="get" action="/" class="toolbar-form">
-    <input type="search" name="search" placeholder="Search games..." value="{{ search }}" class="search-box">
-    <select name="format" class="filter-select" onchange="this.form.submit()">
+    <input type="search" name="search" placeholder="Search games..." value="{{ search }}" class="search-box" aria-label="Search games">
+    <select name="format" class="filter-select" aria-label="Format" onchange="this.form.submit()">
       <option value="">All formats</option>
       {% for fmt in ["NSP","NSZ","XCI","XCZ"] %}
       <option value="{{ fmt }}" {{ "selected" if format_filter == fmt }}>{{ fmt }}</option>
       {% endfor %}
     </select>
-    <select name="sort" class="filter-select" onchange="this.form.submit()">
+    <select name="sort" class="filter-select" aria-label="Sort by" onchange="this.form.submit()">
       {% for key, label in [("date_added","Recently added"), ("name","Name"), ("size","Size"),
                              ("last_scanned","Last scanned"), ("date_modified","Date modified")] %}
       <option value="{{ key }}" {{ "selected" if sort == key }}>{{ label }}</option>
@@ -149,7 +150,7 @@
     {# W3-003: family-level filters, applied on top of the controls above.
        Only meaningful for the grouped "Games" kind -- the flat Updates/DLC/
        Mods kinds have no families to filter. #}
-    <select name="filter" class="filter-select" onchange="this.form.submit()">
+    <select name="filter" class="filter-select" aria-label="Show" onchange="this.form.submit()">
       {% for key, label in [("all","All"), ("base","Base Games"), ("updates","With updates"),
                              ("dlc","With DLC"), ("mods","With mods"), ("amiibo","With amiibo"),
                              ("duplicates","Duplicates")] %}

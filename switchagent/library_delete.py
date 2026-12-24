@@ -51,6 +51,7 @@ class Entry:
     size: int
     exists: bool
     recoverable: bool                 # the Recycle Bin can take it
+    too_big: bool = False             # there is a bin, but this does not fit in it
     blocked: Optional[str] = None     # why it will not be deleted at all
     also: list[str] = field(default_factory=list)   # other indexed items that go with it
 
@@ -58,6 +59,7 @@ class Entry:
         p = Path(self.path)
         return {"id": self.id, "path": self.path, "file": p.name, "folder": str(p.parent), "kind": self.kind,
                 "size": self.size, "exists": self.exists, "recoverable": self.recoverable,
+                "too_big": self.too_big,
                 "blocked": self.blocked, "also": self.also}
 
 
@@ -74,6 +76,47 @@ def can_recycle(path: str) -> bool:
         return False
     DRIVE_FIXED = 3
     return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == DRIVE_FIXED
+
+
+def _bin_capacity(path: str) -> Optional[int]:
+    """How many bytes the Recycle Bin of this path's drive holds, as set in
+    its Properties (0: that drive deletes for good). None: cannot tell."""
+    if sys.platform != "win32":
+        return None
+    import winreg
+
+    kernel32 = ctypes.windll.kernel32
+    mount, volume = ctypes.create_unicode_buffer(1024), ctypes.create_unicode_buffer(64)
+    if not kernel32.GetVolumePathNameW(path, mount, len(mount)):
+        return None
+    if kernel32.GetVolumeNameForVolumeMountPointW(mount.value, volume, len(volume)):
+        guid = volume.value[volume.value.find("{"):volume.value.find("}") + 1]
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume" + "\\" + guid,
+            ) as key:
+                try:
+                    if winreg.QueryValueEx(key, "NukeOnDelete")[0]:
+                        return 0
+                except FileNotFoundError:
+                    pass
+                return winreg.QueryValueEx(key, "MaxCapacity")[0] * 1024 * 1024
+        except OSError:
+            pass    # never opened on this drive: Windows' default applies
+    try:
+        total = shutil.disk_usage(mount.value).total
+    except OSError:
+        return None
+    first = 40 * 1024 ** 3
+    return min(total, first) // 10 + max(0, total - first) // 20
+
+
+def fits_recycle_bin(path: str, size: int) -> bool:
+    """Windows deletes for good, without a word, what is bigger than the
+    drive's Recycle Bin -- so that has to be known beforehand."""
+    capacity = _bin_capacity(path)
+    return capacity is None or size < capacity
 
 
 class _SHFILEOPSTRUCTW(ctypes.Structure):
@@ -182,6 +225,8 @@ def plan(conn, item_ids: Iterable[int], *, preparing_item_ids: Iterable[int] = (
             except OSError:
                 entry.size = row["size"] or 0
             entry.recoverable = can_recycle(path)
+            if entry.recoverable and not fits_recycle_bin(path, entry.size):
+                entry.recoverable, entry.too_big = False, True
         else:
             entry.size = 0
         # Other indexed items that live in this very file or folder go with it.
@@ -223,8 +268,9 @@ def delete(conn, item_ids: Iterable[int], mode: str, *, preparing_item_ids: Iter
             if entry.exists:
                 if mode == MODE_RECYCLE:
                     if not entry.recoverable:
-                        failed.append({"id": entry.id, "error": "no Recycle Bin for this location -- "
-                                                                 "choose permanent deletion, or keep the file"})
+                        why = "too big for the Recycle Bin" if entry.too_big else "no Recycle Bin for this location"
+                        failed.append({"id": entry.id,
+                                       "error": f"{why} -- choose permanent deletion, or keep the file"})
                         continue
                     recycler(entry.path)
                 else:

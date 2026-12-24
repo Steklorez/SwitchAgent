@@ -47,15 +47,18 @@
       li.querySelector(".d-tag").textContent =
         e.blocked ? "Not deleted: " + e.blocked :
         !e.exists ? "Already gone from disk — only the entry is removed" :
-        skipped ? "Skipped: no Recycle Bin here" :
+        skipped ? (e.too_big ? "Skipped: too big for the Recycle Bin" : "Skipped: no Recycle Bin here") :
         m === "recycle" ? "→ Recycle Bin" :
-        e.recoverable ? "Deleted permanently" : "Deleted permanently (no Recycle Bin here)";
+        e.recoverable || e.too_big ? "Deleted permanently" : "Deleted permanently (no Recycle Bin here)";
     });
     note.hidden = !(noBin.length && m === "recycle");
     if (!note.hidden) {
       note.textContent = noBin.length + (noBin.length === 1 ? " file is" : " files are") +
-        " on a network share or removable drive, where Windows has no Recycle Bin — " +
-        "they are skipped here. Choose “Delete permanently” to remove them.";
+        " " + [
+          noBin.some((e) => !e.too_big) && "on a network share or removable drive, where Windows has no Recycle Bin",
+          noBin.some((e) => e.too_big) && "too big for this drive's Recycle Bin",
+        ].filter(Boolean).join(", or ") +
+        " — skipped here. Choose “Delete permanently” to remove " + (noBin.length === 1 ? "it." : "them.");
     }
     sure.hidden = m !== "permanent";
     const verb = m === "recycle" ? "Move to Recycle Bin" : "Delete permanently";
@@ -120,6 +123,8 @@
       return;
     }
     done = true;
+    // What was ticked is gone; library.js must not look for it again.
+    try { sessionStorage.removeItem("switchagent-library-selection"); } catch (_) {}
     const out = [`${data.deleted.length} ${m === "recycle" ? "moved to the Recycle Bin" : "deleted"} · ${size(data.bytes)} freed.`];
     for (const f of data.failed || []) {
       const e = plan.find((x) => x.id === f.id);

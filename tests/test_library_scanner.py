@@ -513,3 +513,59 @@ def test_re_adding_a_folder_brings_its_games_back(isolated_db, monkeypatch):
     assert summary["unchanged"] == 0, "a retired row must not be recognised as unchanged"
     assert not any(r["status"] == db.LIBRARY_ITEM_RETIRED for r in db.list_library_items(conn))
     assert len(services.list_library_view(conn)["games"]) == before
+
+
+def test_the_last_copy_of_a_duplicate_becomes_available_again(isolated_db):
+    from switchagent import library_delete
+
+    from .conftest import build_zip, choose_library_folder
+
+    conn, _inbox_dir = isolated_db
+    choose_library_folder()
+    files = {"Game [0100000000010000][v0].nsp": b"nsp"}
+    first = build_zip(config.LIBRARY_DIR / "a.zip", files)
+    second = config.LIBRARY_DIR / "b.zip"
+    second.write_bytes(first.read_bytes())
+    scanner.scan_library_once(conn)
+    rows = [_item(conn, str(p)) for p in (first, second)]
+    kept, spare = sorted(rows, key=lambda r: r["status"] != "AVAILABLE")
+    assert (kept["status"], spare["status"]) == ("AVAILABLE", "SKIP_DUPLICATE")
+
+    library_delete.delete(conn, [kept["id"]], "permanent")
+    scanner.scan_library_once(conn)
+
+    row = _item(conn, spare["absolute_path"])
+    assert row["status"] == "AVAILABLE" and "already found" not in (row["note"] or "")
+
+
+def test_a_read_only_archive_is_indexed_but_one_being_written_is_not(isolated_db):
+    import os
+    import stat
+
+    from .conftest import build_zip
+
+    conn, _inbox_dir = isolated_db
+    path = build_zip(config.LIBRARY_DIR / "a.zip", {"Game [0100000000010000][v0].nsp": b"nsp"})
+    writer = path.open("r+b")
+    os.chmod(path, stat.S_IREAD)
+    try:
+        if os.name == "nt":
+            assert scanner.is_file_stable(path, 0) is False
+        writer.close()
+        assert scanner.is_file_stable(path, 0) is True
+        assert scanner.scan_library_once(conn)["new"] == 1
+    finally:
+        writer.close()
+        os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_restarting_the_folder_watcher_keeps_a_running_scan_stoppable(tmp_path):
+    """Saving Settings restarts the watcher, scan or no scan."""
+    import threading
+
+    from switchagent.web.context import build_mock_context
+
+    ctx = build_mock_context(tmp_path / "w.db")
+    ctx._scan_cancel = running = threading.Event()
+    ctx.stop_library_watcher()
+    assert ctx._scan_cancel is running

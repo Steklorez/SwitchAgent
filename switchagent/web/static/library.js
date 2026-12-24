@@ -20,6 +20,25 @@
     '<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>' +
     '<path d="M10 11v6M14 11v6"/></svg>';
 
+  // The selection outlives a change of sort, filter or search (each one is a
+  // page load) for as long as the tab does. Only what is on the page is ever
+  // ticked or installed; ids the current filter hides wait in the store.
+  const SELECTION_KEY = "switchagent-library-selection";
+  let remembered = new Set();
+  try { remembered = new Set(JSON.parse(sessionStorage.getItem(SELECTION_KEY) || "[]")); } catch (_) {}
+  function rememberSelection() {
+    const ids = new Set(selected.keys());
+    remembered.forEach((id) => {
+      if (!document.querySelector(`.select-box[value="${CSS.escape(id)}"]`)) ids.add(id);
+    });
+    remembered = ids;
+    try { sessionStorage.setItem(SELECTION_KEY, JSON.stringify([...ids])); } catch (_) {}
+  }
+  function forgetSelection() {
+    remembered = new Set();
+    try { sessionStorage.removeItem(SELECTION_KEY); } catch (_) {}
+  }
+
   const selected = new Map(); // id -> {name, size, destination, role, familyName, family, coverId}
 
   const selectionBar = document.getElementById("selection-bar");
@@ -73,8 +92,6 @@
       label.textContent = formatBytes(ticked ? sum : parseInt(label.dataset.total, 10) || 0);
     });
   }
-
-  updateSelectionBar();
 
   // Auto-select the target Switch when exactly one is currently connected
   // (point: never guess when 2+ are connected, never invent one when 0
@@ -171,26 +188,26 @@
   refreshSelectionTarget();
   setInterval(refreshSelectionTarget, 5000);
 
+  function pick(box) {
+    selected.set(box.value, {
+      name: box.dataset.name,
+      size: parseInt(box.dataset.size, 10) || 0,
+      destination: box.dataset.destination || "SD Card install",
+      role: box.dataset.role || null,
+      familyName: box.dataset.familyName || null,
+      family: box.dataset.family || null,
+      coverId: box.dataset.coverId || box.dataset.family || "",
+      existingCopy: box.dataset.existingCopy === "1",
+    });
+  }
+
   function bindSelection() {
   document.querySelectorAll(".select-box:not([data-selection-bound])").forEach((box) => {
     box.dataset.selectionBound = 'true';
     box.addEventListener("change", () => {
-      const id = box.value;
-      if (box.checked) {
-        selected.set(id, {
-          name: box.dataset.name,
-          size: parseInt(box.dataset.size, 10) || 0,
-          destination: box.dataset.destination || "SD Card install",
-          role: box.dataset.role || null,
-          familyName: box.dataset.familyName || null,
-          family: box.dataset.family || null,
-          coverId: box.dataset.coverId || box.dataset.family || "",
-          existingCopy: box.dataset.existingCopy === "1",
-        });
-      } else {
-        selected.delete(id);
-      }
+      if (box.checked) pick(box); else selected.delete(box.value);
       updateSelectionBar();
+      rememberSelection();
     });
   });
 
@@ -221,6 +238,20 @@
   }
   bindSelection();
   document.addEventListener('library-updated', bindSelection);
+
+  // Makes `selected` say what the checkboxes say: those remembered from the
+  // previous page, and those the browser itself re-ticks on Back. Box by box,
+  // not through "change": that would re-tick a game's parts the user dropped.
+  function adoptTickedBoxes() {
+    document.querySelectorAll(".select-box").forEach((box) => {
+      if (!box.disabled && remembered.has(box.value)) box.checked = true;
+      if (box.checked && !box.disabled) pick(box); else selected.delete(box.value);
+    });
+    updateSelectionBar();
+    rememberSelection();
+  }
+  adoptTickedBoxes();
+  window.addEventListener("pageshow", adoptTickedBoxes);
   // -- game detail modal --------------------------------------------------
 
   const detailModal = document.getElementById("detail-modal");
@@ -509,7 +540,7 @@
     confirmDestination.textContent = destinations.size === 1
       ? Array.from(destinations)[0]
       : destinations.size + " different (see list below)";
-    confirmInstallBtn.disabled = selected.size === 0;
+    confirmInstallBtn.disabled = submitting || selected.size === 0;
     if (selected.size === 0) confirmModal.close();
     // Dropping the last amiibo from the list drops the emuiibo offer too.
     if (!selectionHasAmiibo()) emuiiboBox.hidden = true;
@@ -522,6 +553,7 @@
   // GET /api/amiibo/emuiibo/offer), the confirmation offers its download
   // from GitHub and install in the same click: POST /api/amiibo/emuiibo/download
   // queues it, and the selection is queued once that has succeeded.
+  let submitting = false;   // Confirm was pressed and has not been answered yet
   const emuiiboBox = document.getElementById("confirm-emuiibo");
   const emuiiboCheck = document.getElementById("confirm-emuiibo-check");
   const emuiiboWhy = document.getElementById("confirm-emuiibo-why");
@@ -597,6 +629,7 @@
           if (box) box.checked = false;
         });
       updateSelectionBar();
+      rememberSelection();
       renderConfirmList();
       return;
     }
@@ -610,6 +643,7 @@
     const box = document.querySelector(`.select-box[value="${CSS.escape(id)}"]`);
     if (box) box.checked = false;
     updateSelectionBar();
+    rememberSelection();
     renderConfirmList();
   });
 
@@ -630,7 +664,7 @@
   confirmCancelBtn.addEventListener("click", () => confirmModal.close());
 
   confirmInstallBtn.addEventListener("click", async () => {
-    if (selected.size === 0) return;
+    if (submitting || selected.size === 0) return;
     // The device could have disconnected (or a second one connected)
     // while this modal was already open -- refreshSelectionTarget() nulls
     // targetSelect out from under it in that case; never send a stale or
@@ -640,24 +674,37 @@
       alert("The target Switch is no longer available -- choose one again.");
       return;
     }
+    // Read once: targetSelect goes away if the Switch does while emuiibo downloads.
+    const target = targetSelect.value;
     const originalBtnText = confirmInstallBtn.textContent;
+    const release = () => {
+      submitting = false;
+      confirmInstallBtn.disabled = selected.size === 0;
+      confirmInstallBtn.textContent = originalBtnText;
+    };
+    submitting = true;
     confirmInstallBtn.disabled = true;
     confirmInstallBtn.textContent = "Preparing…";
     if (!emuiiboBox.hidden && emuiiboCheck.checked && selectionHasAmiibo()) {
       confirmResult.hidden = false;
       emuiiboCheck.disabled = true;
-      const d = await installEmuiibo(targetSelect.value);
+      let d;
+      try {
+        d = await installEmuiibo(target);
+      } catch (e) {
+        d = { state: "failed", error: String(e) };
+      }
       emuiiboCheck.disabled = false;
       if (d.state !== "done") {
         // Nothing is queued: installing the amiibo without emuiibo is the
         // user's call (untick it), never a silent fallback.
         confirmResult.textContent = "emuiibo could not be installed: " + (d.error || "unknown error") +
           ". Nothing was queued — try again, or untick “Also install emuiibo” to install without it.";
-        confirmInstallBtn.disabled = false;
-        confirmInstallBtn.textContent = originalBtnText;
+        release();
         return;
       }
       emuiiboBox.hidden = true;
+      if (selected.size === 0) { release(); return; }   // all dropped meanwhile
     }
     // Queue owns preparation progress; this request only accepts the batch.
     confirmResult.hidden = false;
@@ -666,7 +713,7 @@
       "… extracting archives if needed — large files can take a while, please wait.";
     const body = {
       library_item_ids: Array.from(selected.keys()).map((id) => parseInt(id, 10)),
-      target_device_id: targetSelect.value,
+      target_device_id: target,
     };
     try {
       const res = await fetch("/api/preparations", {
@@ -676,11 +723,13 @@
       });
       const data = await res.json();
       if (res.ok && data.preparation_id) {
+        forgetSelection();
         window.location.href = "/queue";
         return;
       }
       confirmResult.hidden = false;
       if (data.created && data.created.length) {
+        forgetSelection();
         const n = data.created.length;
         confirmResult.textContent =
           n + (n === 1 ? " installation" : " installations") + " added to queue." +
@@ -694,14 +743,12 @@
         setTimeout(() => { window.location.href = "/queue"; }, 1500);
       } else {
         confirmResult.textContent = "Nothing was queued: " + (data.errors || []).map((e) => e.error).join("; ");
-        confirmInstallBtn.disabled = false;
-        confirmInstallBtn.textContent = originalBtnText;
+        release();
       }
     } catch (e) {
       confirmResult.hidden = false;
       confirmResult.textContent = "Request failed: " + e;
-      confirmInstallBtn.disabled = false;
-      confirmInstallBtn.textContent = originalBtnText;
+      release();
     }
   });
 

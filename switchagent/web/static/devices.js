@@ -26,6 +26,9 @@
         });
         if (!res.ok) {
           alert("Could not rename device.");
+        } else {
+          btn.textContent = "Saved ✓";
+          setTimeout(() => { btn.textContent = "Save"; }, 1800);
         }
       } catch (e) {
         alert("Request failed: " + e);

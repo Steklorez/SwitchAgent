@@ -522,7 +522,7 @@ a { color: var(--accent); text-decoration: none; }
    it onto its own line inside the flex-wrap .confirm-group above) rather
    than restructuring the DOM with an extra wrapper. */
 #confirm-modal .confirm-children {
-  flex-basis: 100%;
+  flex-basis: 100%; min-width: 0; max-width: 100%;
   list-style: none; margin: 12px 0 0 0; padding: 0 0 0 28px;
   display: flex; flex-direction: column; gap: 8px;
   position: relative;
@@ -718,10 +718,10 @@ a { color: var(--accent); text-decoration: none; }
 .device-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
 .device-dot.connected { background: var(--ok); }
 .device-dot.disconnected { background: var(--text-dim); }
-.device-info { flex: 1; }
+.device-info { flex: 1; min-width: 0; }
 .device-rename-form { display: flex; gap: 6px; margin-bottom: 4px; }
 .device-rename-form input {
-  flex: 1; padding: 8px; border-radius: 8px; border: 1px solid var(--border);
+  flex: 1; min-width: 0; padding: 8px; border-radius: 8px; border: 1px solid var(--border);
   background: var(--surface-2); color: var(--text);
 }
 .device-meta { color: var(--text-dim); font-size: 0.8rem; }
@@ -767,6 +767,7 @@ a { color: var(--accent); text-decoration: none; }
 
 .storage-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.85rem; }
 .storage-table th, .storage-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+@media (max-width: 640px) { .storage-table { display: block; overflow-x: auto; } }
 .storage-table th { color: var(--text-dim); font-weight: 500; font-size: 0.75rem; }
 .th-ru { font-size: 0.9em; color: var(--text-dim); margin-left: 4px; }
 .storage-mapping-select {
@@ -941,6 +942,8 @@ a { color: var(--accent); text-decoration: none; }
   box-shadow: 0 2px 10px rgba(0,0,0,.4);
 }
 .corner-hint:hover { border-color: var(--accent); }
+/* It sits where the selection bar's Install button is. */
+body:has(#selection-bar:not([hidden])) .corner-hint { display: none; }
 @media (max-width: 520px) {
   /* Right-anchored, it used to sit almost directly above the Devices/
      Settings nav icons -- close enough on a real phone (different font

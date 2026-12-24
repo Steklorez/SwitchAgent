@@ -752,7 +752,15 @@ def test_last_progress_at_advances_across_multiple_files(isolated_db, monkeypatc
             progress_touch_count += 1
         return real_update_job_status(conn_, job_id_, status_, **kwargs)
 
+    real_claim = db.claim_job_for_run
+
+    def _counting_claim(*args, **kwargs):   # the RUNNING start stamps it too
+        nonlocal progress_touch_count
+        progress_touch_count += 1
+        return real_claim(*args, **kwargs)
+
     monkeypatch.setattr(db, "update_job_status", _counting_update_job_status)
+    monkeypatch.setattr(db, "claim_job_for_run", _counting_claim)
     outcome = queue_worker.run_worker_once(conn, registry)
 
     assert outcome.job_id == job_id
@@ -1107,3 +1115,56 @@ def test_restart_preserves_a_partially_finished_batch(isolated_db):
     outcome_b = queue_worker.run_worker_once(reopened, registry)
     assert outcome_b.job_id == job_b and outcome_b.status == "DONE"
     reopened.close()
+
+
+# What happens around a job rather than in it --------------------------------
+
+def test_an_update_waits_while_its_base_waits_for_the_console_to_answer_again(isolated_db):
+    conn, inbox_dir = isolated_db
+    parent, _child, registry = _two_backends()
+    base = "Game [0100000000010000][v0].nsp"
+    update = "Game [0100000000010800][v65536].nsp"
+    base_job = _make_confirmed_job(
+        conn, inbox_dir, base, _make_item(conn, inbox_dir, base, b"base", "0100000000010000"), "mock-switch-parent")
+    update_job = _make_confirmed_job(
+        conn, inbox_dir, update, _make_item(conn, inbox_dir, update, b"update", "0100000000010800"),
+        "mock-switch-parent")
+    parent.arm_failure("disconnect", storage="SD_INSTALL")
+    parent_connect = parent.connect
+
+    assert queue_worker.run_worker_once(conn, registry).status == "WAITING_FOR_DEVICE"
+    parent_connect()   # it stopped answering, but is still there
+    queue_worker.run_worker_once(conn, registry)
+
+    assert db.get_job(conn, base_job)["status"] == "WAITING_FOR_DEVICE"
+    assert db.get_job(conn, update_job)["status"] == "WAITING_FOR_BASE"
+    assert update not in parent.storage_tree("SD_INSTALL").list_files()
+
+
+@pytest.mark.parametrize("moment", ["connecting", "checking sources"])
+def test_a_job_cancelled_just_before_it_starts_is_not_sent(isolated_db, monkeypatch, moment):
+    conn, inbox_dir = isolated_db
+    parent, _child, registry = _two_backends()
+    name = "Game [0100000000010000][v0].nsp"
+    job_id = _make_confirmed_job(
+        conn, inbox_dir, name, _make_item(conn, inbox_dir, name, b"base", "0100000000010000"), "mock-switch-parent")
+
+    def cancelling(real):
+        def call(*args, **kwargs):
+            result = real(*args, **kwargs)
+            db.update_job_status(conn, job_id, "FAILED", error="cancelled by user")
+            conn.execute("UPDATE jobs SET abandoned=1 WHERE id=?", (job_id,))
+            conn.commit()
+            return result
+        return call
+
+    if moment == "connecting":
+        monkeypatch.setattr(parent, "connect", cancelling(parent.connect))
+    else:
+        monkeypatch.setattr(manifest_mod, "verify_manifest_against_source",
+                            cancelling(manifest_mod.verify_manifest_against_source))
+    queue_worker.run_worker_once(conn, registry)
+
+    job = db.get_job(conn, job_id)
+    assert (job["status"], job["error"], job["attempt_count"]) == ("FAILED", "cancelled by user", 0)
+    assert parent.storage_tree("SD_INSTALL").list_files() == []

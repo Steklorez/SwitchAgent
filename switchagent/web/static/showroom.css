@@ -245,7 +245,7 @@ body {
   background: linear-gradient(90deg, #4f8ef7, var(--activity-cyan)); box-shadow: 0 0 8px #1ee0f266;
   transition: width .6s cubic-bezier(.2,.8,.25,1);
 }
-.activity-bar.is-indeterminate .activity-bar-fill { width: 40%; transition: none; animation: activity-sweep 1.3s cubic-bezier(.45,.05,.55,.95) infinite; }
+.activity-bar.is-indeterminate .activity-bar-fill { width: 40%; --sweep-end: 250%; transition: none; animation: activity-sweep 1.3s cubic-bezier(.45,.05,.55,.95) infinite; }
 .activity-action {
   height: 18px; padding: 0 8px; border: 0; border-radius: 999px; cursor: pointer;
   background: #ffffff14; color: var(--text); font: inherit; font-size: .72rem; font-weight: 600;
@@ -263,10 +263,12 @@ body {
   position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, #4f8ef7, #1ee0f2);
   box-shadow: 0 0 10px #1ee0f2aa; transition: width .6s cubic-bezier(.2,.8,.25,1);
 }
-.activity-topline.is-indeterminate span { width: 30%; transition: none; animation: activity-sweep 1.4s cubic-bezier(.45,.05,.55,.95) infinite; }
+.activity-topline.is-indeterminate span { width: 30%; --sweep-end: 334%; transition: none; animation: activity-sweep 1.4s cubic-bezier(.45,.05,.55,.95) infinite; }
 
-@keyframes activity-sweep { from { left: -40%; } to { left: 100%; } }
-@keyframes activity-shimmer { from { left: -35%; } to { left: 100%; } }
+/* transform, not left: these run for as long as a scan does. --sweep-end is
+   the way across the track in the moving block's own widths. */
+@keyframes activity-sweep { from { transform: translateX(-100%); } to { transform: translateX(var(--sweep-end)); } }
+@keyframes activity-shimmer { to { transform: translateX(390%); } }
 @keyframes activity-core { 0%, 100% { transform: scale(.85); } 50% { transform: scale(1.08); } }
 @keyframes activity-spin { to { transform: rotate(360deg); } }
 @keyframes activity-pulse { 0% { box-shadow: 0 0 0 0 #1ee0f288; } 70% { box-shadow: 0 0 0 7px #1ee0f200; } 100% { box-shadow: 0 0 0 0 #1ee0f200; } }
@@ -293,3 +295,11 @@ body {
   .activity[data-state="busy"]::after, .activity[data-state="busy"] .activity-dot { animation: none; }
   .activity[data-state="busy"] .activity-dot::before, .main-nav a.is-scanning .nav-label::after { animation-duration: 2.2s; }
 }
+/* Settings -> Animation: Off says the same as the system setting. */
+:root[data-motion="off"] .activity-bar.is-indeterminate .activity-bar-fill,
+:root[data-motion="off"] .activity-topline.is-indeterminate span { animation: none; left: 0; width: 100%; opacity: .5; }
+:root[data-motion="off"] .activity-row .activity-icon, :root[data-motion="off"] .activity-row.is-new,
+:root[data-motion="off"] .activity[data-state="busy"]::after,
+:root[data-motion="off"] .activity[data-state="busy"] .activity-dot { animation: none; }
+:root[data-motion="off"] .activity[data-state="busy"] .activity-dot::before,
+:root[data-motion="off"] .main-nav a.is-scanning .nav-label::after { animation-duration: 2.2s; }

@@ -9,6 +9,9 @@ fully isolated from any real network/process.
 from __future__ import annotations
 
 import json
+import uuid
+
+import pytest
 
 from switchagent import single_instance
 
@@ -156,7 +159,13 @@ def test_wait_for_existing_instance_returns_false_after_exhausting_attempts():
 # acquire_mutex / release_mutex -- real Win32 calls
 # ---------------------------------------------------------------------------
 
-def test_acquire_mutex_reports_already_running_on_a_second_acquire():
+@pytest.fixture
+def own_mutex(monkeypatch):
+    """A real mutex, but not the one a SwitchAgent running on this PC holds."""
+    monkeypatch.setattr(single_instance, "MUTEX_NAME", f"SwitchAgent-Test-{uuid.uuid4().hex}")
+
+
+def test_acquire_mutex_reports_already_running_on_a_second_acquire(own_mutex):
     handle_a, already_running_a = single_instance.acquire_mutex()
     try:
         assert already_running_a is False
@@ -170,7 +179,7 @@ def test_acquire_mutex_reports_already_running_on_a_second_acquire():
         single_instance.release_mutex(handle_a)
 
 
-def test_mutex_is_free_again_after_both_handles_are_released():
+def test_mutex_is_free_again_after_both_handles_are_released(own_mutex):
     handle_a, _ = single_instance.acquire_mutex()
     single_instance.release_mutex(handle_a)
 

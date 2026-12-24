@@ -358,7 +358,8 @@ class WebContext:
         # from a fresh connect since previously_live starts empty) --
         # invalidates whatever was queued against its previous session.
         # See services.abandon_all_jobs_for_device()'s own docstring for
-        # why nothing survives except the permanent History record, and
+        # why nothing survives except the permanent History record and the
+        # one install that is waiting for this very reconnect, and
         # PreparationQueue.clear_for_device() for the in-memory half.
         self.emuiibo.on_devices(live_ids, live_ids - previously_live)
 
@@ -372,6 +373,8 @@ class WebContext:
                 )
                 abandon_all_jobs_for_device(conn, device_id, reason)
                 self.preparations.clear_for_device(device_id)
+                if device_id in live_ids:
+                    db.resume_interrupted_jobs_now(conn, device_id)
         return live
 
     def _note_device_activity(self, device_id: str, phase: Optional[str]) -> None:
@@ -907,9 +910,6 @@ class WebContext:
         if self._watcher_observer is not None:
             self._watcher_observer.stop()
             self._watcher_observer.join()
-            # Set for the lifetime of one background scan; see cancel_scan().
-        self._scan_cancel: Optional[threading.Event] = None
-
         self._watcher_observer = None
         if self._watcher_stop_event is not None:
             self._watcher_stop_event.set()

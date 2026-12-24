@@ -669,9 +669,10 @@ def list_library_view(
     # Add-ons catalog releases (Ultrahand, FPSLocker...) are the Add-ons
     # tab's, the same way.
     addon_items = [e for e in all_entries if e["content_type"] == ContentType.ADDON.value]
-    others = [e for e in all_entries
-              if e not in mods and e not in packages and e not in sd_parts and e not in elsewhere
-              and e not in addon_items]
+    # By id: `e not in mods` compares whole entries field by field, against
+    # every mod and package there is.
+    placed = {e["id"] for group in (mods, packages, sd_parts, elsewhere, addon_items) for e in group}
+    others = [e for e in all_entries if e["id"] not in placed]
 
     # Mods are tagged with the base game's own TITLE_ID directly (the
     # atmosphere/contents/<TITLE_ID>/ convention) -- no variant arithmetic
@@ -2159,6 +2160,11 @@ def abandon_all_jobs_for_device(conn, device_id: str, reason: str) -> list[int]:
     does except the permanent History record, exactly as cancel_job()
     already treats a single abandoned attempt.
 
+    One exception, by the user's explicit choice (2026-12-24): the install
+    whose own connection dropped (queue_worker._wait_for_reconnect). It is
+    waiting for exactly this reconnect, says so on the Queue page, and
+    continues from the files it already delivered.
+
     Unlike cancel_job(), this also covers RUNNING (and any other
     non-terminal status) -- cancel_job() refuses those because a live
     transfer can't be atomically stopped, but that reasoning doesn't
@@ -2181,7 +2187,8 @@ def abandon_all_jobs_for_device(conn, device_id: str, reason: str) -> list[int]:
         "DEVICE_UNAVAILABLE", "BLOCKED_BY_DEPENDENCY", "WAITING_FOR_BASE",
     )
     rows = conn.execute(
-        "SELECT * FROM jobs WHERE target_device_id=? AND status NOT IN ('DONE','DONE_UNVERIFIED') AND abandoned=0",
+        "SELECT * FROM jobs WHERE target_device_id=? AND status NOT IN ('DONE','DONE_UNVERIFIED') AND abandoned=0 "
+        "AND NOT (status='WAITING_FOR_DEVICE' AND auto_resume=1)",
         (device_id,),
     ).fetchall()
     abandoned_ids = []

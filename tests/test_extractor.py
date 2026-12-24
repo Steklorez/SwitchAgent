@@ -456,3 +456,23 @@ def test_with_no_external_tool_the_error_says_what_would_fix_it(tmp_path, monkey
     monkeypatch.setattr(extractor, "external_7z_tools", lambda: [])
     with pytest.raises(extractor.ExtractionBackendMissingError, match="7-Zip"):
         extractor.safe_extract(path, "job", work_root=tmp_path / "work")
+
+
+def test_an_archive_with_a_bad_checksum_is_corrupt_and_leaves_nothing(tmp_path):
+    path = build_zip(tmp_path / "bad.zip", {"game.nsp": b"payload-payload"})
+    data = path.read_bytes()
+    assert data.count(b"payload-payload") == 1   # stored, not deflated
+    path.write_bytes(data.replace(b"payload-payload", b"payl0ad-payload"))
+    with pytest.raises(extractor.CorruptArchiveError, match="bad.zip"):
+        extractor.safe_extract(path, "job", work_root=tmp_path / "work")
+    assert list((tmp_path / "work").iterdir()) == []
+
+
+def test_a_password_protected_7z_is_an_archive_error_not_a_crash(tmp_path):
+    import py7zr
+
+    path = tmp_path / "locked.7z"
+    with py7zr.SevenZipFile(path, "w", password="x", header_encryption=True) as z:
+        z.writestr(b"data", "game.nsp")
+    with pytest.raises(extractor.ArchiveError):
+        extractor.safe_extract(path, "job", work_root=tmp_path / "work")

@@ -1,14 +1,15 @@
 """By explicit request: a device's connection-state change, in EITHER
 direction (disconnect OR a fresh/re- connect), invalidates whatever was
-queued against its previous session -- no partial/case-by-case survival,
-nothing does except the permanent History record. See
+queued against its previous session -- nothing survives except the permanent
+History record and the one install the lost connection interrupted, which
+waits for the console and continues (the user's choice, 2026-12-24). See
 services.abandon_all_jobs_for_device() and
 PreparationQueue.clear_for_device()'s own docstrings for the reasoning.
 """
 import time
 import uuid
 
-from switchagent import db
+from switchagent import config, db, preview, queue_worker
 from switchagent.mtp.errors import DeviceNotFoundError
 from .test_web_api import web_ctx
 
@@ -166,3 +167,56 @@ def test_disconnect_clears_the_preparation_panel_for_that_device_only(web_ctx, m
     assert "batch-target" not in ctx.preparations.states
     assert "batch-other" in ctx.preparations.states
     monkeypatch.setattr(backend, "connect", real_connect)
+
+
+def test_an_interrupted_install_waits_for_the_console_and_finishes_the_rest_is_cleared(
+    web_ctx, monkeypatch,
+):
+    ctx = web_ctx
+    device_id = ctx.registry.known_device_ids()[0]
+    backend = ctx.registry.get(device_id)
+    mod = config.LIBRARY_DIR / "Mod" / "atmosphere" / "contents" / "0100000000010000"
+    (mod / "romfs").mkdir(parents=True)
+    (mod / "romfs" / "a.bin").write_bytes(b"first")
+    (mod / "romfs" / "b.bin").write_bytes(b"second")
+    with db.open_db(ctx.db_path) as conn:
+        _reset_and_connect(ctx, conn)
+        item_id = db.upsert_library_item(
+            conn, absolute_path=str(mod), item_type="MOD_FOLDER", file_type="ATMOSPHERE_MOD", size=11, mtime=0.0,
+            content_hash="m", title_id="0100000000010000", title_id_source="atmosphere_path",
+            title_id_confident=True, status="AVAILABLE", suggested_action="COPY_MERGE",
+            suggested_target="SD_CARD", content_type="ATMOSPHERE_MOD",
+        )
+        job_id = queue_worker.create_job_from_report(
+            conn, preview.preview_path(mod), library_item_id=item_id, action="COPY_MERGE",
+            target_device_id=device_id,
+        )
+        db.confirm_job(conn, job_id)
+        queued_id = _make_job(conn, device_id=device_id, status="CONFIRMED")
+        sent = []
+        real_send = backend.send_file
+
+        def counting_send(*args, **kwargs):
+            sent.append(args)
+            return real_send(*args, **kwargs)
+        monkeypatch.setattr(backend, "send_file", counting_send)
+
+        [second] = [f.dest_relative_path for f in queue_worker.manifest_mod.load_manifest(job_id).files
+                    if f.dest_relative_path.endswith("b.bin")]
+        backend.arm_failure("disconnect", dest_path=second)
+        assert queue_worker.run_worker_once(conn, ctx.registry).status == "WAITING_FOR_DEVICE"
+        assert db.get_job(conn, job_id)["resume_after"] is not None
+
+        def absent():
+            raise DeviceNotFoundError("unplugged")
+        with monkeypatch.context() as unplugged:
+            unplugged.setattr(backend, "connect", absent)
+            ctx.refresh_devices(conn)
+        job = db.get_job(conn, job_id)
+        assert (job["status"], job["abandoned"]) == ("WAITING_FOR_DEVICE", 0)
+        assert db.get_job(conn, queued_id)["abandoned"] == 1
+
+        ctx.refresh_devices(conn)   # plugged back in; no worker pass saw it gone
+        assert queue_worker.run_worker_once(conn, ctx.registry).status == "DONE"
+        assert len(sent) == 3   # a, b (lost), b again -- a was not sent twice
+        assert [h["outcome"] for h in db.list_install_history(conn) if h["job_id"] == job_id] == ["DONE"]

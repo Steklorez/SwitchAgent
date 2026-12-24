@@ -201,11 +201,12 @@
       if (error) libraryFeedback.textContent = error;
     }
 
+    // Resolves true once the folder is in the list.
     async function addLibraryDir(path) {
-      if (!path) return;
+      if (!path) return false;
       if (currentDirs.includes(path)) {
         libraryFeedback.textContent = "That folder is already in the list.";
-        return;
+        return false;
       }
       libraryFeedback.textContent = "Checking…";
       try {
@@ -217,7 +218,7 @@
         if (!res.ok || !body.valid) throw new Error(body.reason || body.detail || "Not a usable folder.");
       } catch (e) {
         libraryFeedback.textContent = String(e.message || e);
-        return;
+        return false;
       }
 
       const baseline = currentDirs;
@@ -242,10 +243,12 @@
           } else {
             libraryFeedback.textContent = `Removed "${stale}" (no longer valid) and added "${path}".`;
           }
-          return;
+          return !retryError;
         }
         libraryFeedback.textContent = error;
+        return false;
       }
+      return true;
     }
 
     for (const btn of libraryList.querySelectorAll(".library-dir-remove-btn")) {
@@ -257,9 +260,10 @@
         const path = libraryManualInput.value.trim();
         if (!path) { libraryFeedback.textContent = "Enter a path first."; return; }
         libraryManualAddBtn.disabled = true;
-        await addLibraryDir(path);
+        const added = await addLibraryDir(path);
         libraryManualAddBtn.disabled = false;
-        libraryManualInput.value = "";
+        // A refused path stays, to be corrected rather than typed again.
+        if (added) libraryManualInput.value = "";
       };
       libraryManualAddBtn.addEventListener("click", submitManualPath);
       libraryManualInput.addEventListener("keydown", (evt) => {
